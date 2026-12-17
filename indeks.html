@@ -18,7 +18,7 @@ button:disabled{opacity:.4;cursor:default}
 </style></head>
 <body>
 <header><h1>Camilan diantar ke kursi Anda</h1>
-  <button id="tabPesan">Pemesanan</button><button id="tabDapur">Dapur</button></header>
+  <button id="tabPesan">Pemesanan</button><button id="tabDapur">Dapur</button><button id="tabRiwayat">Riwayat</button><button id="tabLaporan">Laporan</button><button id="tabKelola">Kelola Menu</button></header>
 <main>
   <section id="pesan">
     <h2>Menu</h2>
@@ -32,33 +32,48 @@ button:disabled{opacity:.4;cursor:default}
       <input name="nama" placeholder="Nama" required maxlength="50">
       <input name="studio" type="number" min="1" max="10" placeholder="Studio (1-10)" required>
       <input name="kursi" placeholder="Nomor kursi, mis. C7" required maxlength="4">
+      <select name="bayar" required>
+        <option value="">Pilih pembayaran</option><option>Tunai</option><option>QRIS (simulasi)</option>
+      </select>
       <button>Pesan sekarang</button>
     </form>
-    <p id="info" role="status"></p>
+    <p id="info" role="status"></p><button type="button" id="batal" hidden>Batalkan pesanan</button>
   </section>
   <section id="dapur" hidden><h2>Antrean dapur</h2>
     <input id="cari" type="number" min="1" placeholder="Cari nomor pesanan"><div id="daftar"></div></section>
+  <section id="riwayat" hidden><h2>Riwayat pesanan</h2><div id="listRiwayat"></div></section>
+  <section id="laporan" hidden><h2>Laporan penjualan</h2><div id="isiLaporan"></div></section>
+  <section id="kelola" hidden><h2>Kelola menu</h2>
+    <form id="formMenu" class="kartu">
+      <input name="nama" placeholder="Nama menu baru" required maxlength="40">
+      <input name="harga" type="number" min="1000" placeholder="Harga" required>
+      <input name="stok" type="number" min="0" placeholder="Stok" required>
+      <button>Tambah menu</button>
+    </form>
+    <div id="listKelola"></div>
+  </section>
 </main>
 <script>
-const MENU = [
+const AWAL = [
   {id:1, nama:"Popcorn Caramel", harga:40000}, {id:2, nama:"Popcorn Asin", harga:35000},
   {id:3, nama:"Nachos Keju", harga:38000},     {id:4, nama:"Hotdog", harga:32000},
   {id:5, nama:"Cola", harga:20000},            {id:6, nama:"Es Teh", harga:15000},
   {id:7, nama:"Air Mineral", harga:10000},     {id:8, nama:"Paket Berdua", harga:90000}
 ];
-const STATUS = ["Diterima", "Disiapkan", "Diantar", "Selesai"];
+const STATUS = ["Diterima", "Disiapkan", "Diantar", "Selesai", "Dibatalkan"];
 const $ = s => document.querySelector(s);
 const rp = n => "Rp" + n.toLocaleString("id-ID");
-let keranjang = {}, cadangan = [];
+let keranjang = {}, cadangan = {}, MENU = [];
 
-function baca() {
-  try { return JSON.parse(localStorage.getItem("pesanan")) || cadangan; }
-  catch { return cadangan; }
+function baca(kunci = "pesanan", awal = []) {
+  try { return JSON.parse(localStorage.getItem(kunci)) || cadangan[kunci] || awal; }
+  catch { return cadangan[kunci] || awal; }
 }
-function simpan(data) {
-  cadangan = data;
-  try { localStorage.setItem("pesanan", JSON.stringify(data)); } catch {}
+function simpan(data, kunci = "pesanan") {
+  cadangan[kunci] = data;
+  try { localStorage.setItem(kunci, JSON.stringify(data)); } catch {}
 }
+const bacaMenu = () => baca("menu", AWAL.map(m => ({...m, stok: 30})));
 function el(tag, teks = "", cls = "") {
   const e = document.createElement(tag);
   e.textContent = teks; e.className = cls;
@@ -113,12 +128,18 @@ function linearSearch(data, kata) {
   return hasil;
 }
 function render() {
+  MENU = bacaMenu();
+  for (const id in keranjang) { // sesuaikan keranjang dengan stok terbaru
+    const m = MENU.find(x => x.id == id);
+    if (!m || !m.stok) delete keranjang[id];
+    else keranjang[id] = Math.min(keranjang[id], m.stok);
+  }
   const cara = PEMBANDING[$("#urut").value];
   const cocok = linearSearch(MENU, $("#cariMenu").value.trim().toLowerCase());
   $("#menu").replaceChildren(...(cara ? mergeSort(cocok, cara) : cocok).map(m => {
     const k = el("div", "", "kartu");
-    k.append(el("h3", m.nama), el("p", rp(m.harga)),
-      tombol("Tambah", () => ubah(m.id, 1), keranjang[m.id] >= 20));
+    k.append(el("h3", m.nama), el("p", `${rp(m.harga)} (${m.stok ? "stok " + m.stok : "habis"})`),
+      tombol("Tambah", () => ubah(m.id, 1), (keranjang[m.id] || 0) >= Math.min(m.stok, 20)));
     return k;
   }));
   const baris = MENU.filter(m => keranjang[m.id]).map(m => {
@@ -136,41 +157,111 @@ function render() {
   $("#daftar").replaceChildren(...(aktif.length ? aktif.map(p => {
     const k = el("div", "", "kartu");
     k.append(el("p", `#${p.id} ${p.nama}, studio ${p.studio} kursi ${p.kursi} [${STATUS[p.status]}]`),
-      el("p", p.items), el("p", rp(p.total)),
-      tombol("Lanjutkan status", () => lanjut(p.id), p.status === 3));
+      el("p", p.items), el("p", `${rp(p.total)} - ${p.bayar || "Tunai"}`),
+      tombol("Lanjutkan status", () => lanjut(p.id), p.status >= 3));
     return k;
   }) : [el("p", nomor ? "Pesanan tidak ditemukan." : "Belum ada pesanan.")]));
 
   const terakhir = semua.find(p => p.id === idSaya);
   if (terakhir) $("#info").textContent =
     `Pesanan #${terakhir.id}: ${STATUS[terakhir.status]}. Total ${rp(terakhir.total)}.`;
+  $("#batal").hidden = !terakhir || terakhir.status !== 0;
+  renderRiwayat(semua);
+  renderLaporan(semua);
+  renderKelola();
 }
 let idSaya = null;
 function lanjut(id) {
-  simpan(baca().map(p => p.id === id ? {...p, status: Math.min(p.status + 1, 3)} : p));
+  simpan(baca().map(p => p.id === id && p.status < 3 ? {...p, status: p.status + 1} : p));
   render();
 }
+// BATALKAN: hanya saat status "Diterima", stok dikembalikan
+function batalkan(id) {
+  const semua = baca();
+  const p = semua.find(x => x.id === id);
+  if (!p || p.status !== 0 || !confirm(`Batalkan pesanan #${id}?`)) return;
+  simpan(bacaMenu().map(m => {
+    const d = (p.detail || []).find(x => x.id === m.id);
+    return d ? {...m, stok: m.stok + d.qty} : m;
+  }), "menu");
+  simpan(baca().map(x => x.id === id && x.status === 0 ? {...x, status: 4} : x));
+  render();
+}
+function renderRiwayat(semua) {
+  const lama = semua.filter(p => p.status >= 3).reverse();
+  $("#listRiwayat").replaceChildren(...(lama.length ? lama.map(p => {
+    const k = el("div", "", "kartu");
+    k.append(el("p", `#${p.id} ${p.nama}, kursi ${p.kursi} [${STATUS[p.status]}]`),
+      el("p", p.items), el("p", `${rp(p.total)} - ${p.bayar || "Tunai"}`));
+    return k;
+  }) : [el("p", "Belum ada riwayat.")]));
+}
+// LAPORAN: hanya pesanan selesai, menu terlaris diurutkan dengan Merge Sort
+function renderLaporan(semua) {
+  const selesai = semua.filter(p => p.status === 3);
+  const jual = {};
+  selesai.forEach(p => (p.detail || []).forEach(d => jual[d.nama] = (jual[d.nama] || 0) + d.qty));
+  const urut = mergeSort(Object.entries(jual), (a, b) => b[1] - a[1]);
+  $("#isiLaporan").replaceChildren(
+    el("p", `Pesanan selesai: ${selesai.length}`),
+    el("p", "Pendapatan: " + rp(selesai.reduce((t, p) => t + p.total, 0))),
+    el("h3", "Menu terlaris"),
+    ...urut.map(([nama, qty], i) => el("p", `${i + 1}. ${nama}: ${qty} terjual`)));
+}
+// KELOLA MENU: tambah, ubah harga/stok, hapus
+function renderKelola() {
+  $("#listKelola").replaceChildren(...MENU.map(m => {
+    const k = el("div", "", "kartu");
+    const harga = el("input"), stok = el("input");
+    harga.type = stok.type = "number";
+    harga.value = m.harga; stok.value = m.stok;
+    k.append(el("h3", m.nama), el("label", "Harga"), harga, el("label", "Stok"), stok,
+      tombol("Simpan", () => {
+        const h = Number(harga.value), q = Number(stok.value);
+        if (!Number.isInteger(h) || h < 1000 || !Number.isInteger(q) || q < 0)
+          return alert("Harga minimal 1000 dan stok tidak boleh minus.");
+        simpan(bacaMenu().map(x => x.id === m.id ? {...x, harga: h, stok: q} : x), "menu");
+        render();
+      }),
+      tombol("Hapus", () => {
+        if (!confirm(`Hapus ${m.nama}?`)) return;
+        simpan(bacaMenu().filter(x => x.id !== m.id), "menu");
+        render();
+      }));
+    return k;
+  }));
+}
+$("#formMenu").onsubmit = e => {
+  e.preventDefault();
+  const d = Object.fromEntries(new FormData(e.target));
+  simpan([...bacaMenu(), {id: Date.now(), nama: d.nama.trim(), harga: +d.harga, stok: +d.stok}], "menu");
+  e.target.reset();
+  render();
+};
+$("#batal").onclick = () => batalkan(idSaya);
 $("#form").onsubmit = e => {
   e.preventDefault();
+  render(); // pastikan stok terbaru
   if (!total()) return $("#info").textContent = "Keranjang masih kosong.";
   const d = Object.fromEntries(new FormData(e.target));
   const semua = baca();
   idSaya = semua.length + 1;
   simpan([...semua, {
     id: idSaya, ...d, kursi: d.kursi.toUpperCase(), status: 0, total: total(),
+    detail: MENU.filter(m => keranjang[m.id]).map(m => ({id: m.id, nama: m.nama, qty: keranjang[m.id]})),
     items: MENU.filter(m => keranjang[m.id]).map(m => `${m.nama} x${keranjang[m.id]}`).join(", ")
   }]);
+  simpan(MENU.map(m => ({...m, stok: m.stok - (keranjang[m.id] || 0)})), "menu");
   keranjang = {};
   e.target.reset();
   render();
 };
+const TAB = ["pesan", "dapur", "riwayat", "laporan", "kelola"];
 function tab(nama) {
-  $("#pesan").hidden = nama !== "pesan";
-  $("#dapur").hidden = nama !== "dapur";
+  TAB.forEach(t => $("#" + t).hidden = t !== nama);
   render();
 }
-$("#tabPesan").onclick = () => tab("pesan");
-$("#tabDapur").onclick = () => tab("dapur");
+TAB.forEach(t => $("#tab" + t[0].toUpperCase() + t.slice(1)).onclick = () => tab(t));
 $("#urut").onchange = render;
 $("#cariMenu").oninput = render;
 $("#cari").oninput = render;
